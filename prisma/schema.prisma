@@ -31,6 +31,7 @@ model User {
   mentorOnboardingAnswers MentorOnboardingAnswer[]
   mentorOnboarding        MentorOnboarding?
   mentorProfile   MentorProfile?
+  menteeProfile   MenteeProfile?
   mentorMemories  MentorMemory[]
   notificationPreferences UserNotificationPreference?
   devices         UserDevice[]
@@ -404,6 +405,30 @@ model UserMemory {
   memorySummary String   @db.Text  // rolling distilled memory ≤150 tokens
   version       Int      @default(1)
   updatedAt     DateTime @updatedAt
+}
+
+// Mentee onboarding answers used for mentor matching. Options are defined in
+// src/config/menteeTracks.js.
+model MenteeProfile {
+  id           String    @id @default(cuid())
+  userId       String    @unique
+  user         User      @relation(fields: [userId], references: [id], onDelete: Cascade)
+  track        String?
+  stage        String?
+  targetYear   Int?
+  currentScore String?
+  helpTopics   String[]  @default([])
+  freeText     String?   @db.Text
+  aiTags       String[]  @default([])
+  languages    String[]  @default([])
+  budgetMax    Int?      // paise per session; null = no limit
+  currentStep  Int       @default(0)
+  completedAt  DateTime?
+  skippedAt    DateTime?
+  createdAt    DateTime  @default(now())
+  updatedAt    DateTime  @updatedAt
+
+  @@index([track])
 }
 
 enum AiRole {

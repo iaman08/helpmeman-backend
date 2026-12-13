@@ -345,6 +345,37 @@ if (process.env.NODE_ENV === 'production') {
     `);
     console.log('[DB] PlatformSetting table schema verification complete ✓');
 
+    console.log('[DB] Verifying MenteeProfile table in PostgreSQL...');
+    await prisma.$executeRawUnsafe(`
+      CREATE TABLE IF NOT EXISTS "MenteeProfile" (
+        "id" TEXT NOT NULL,
+        "userId" TEXT NOT NULL,
+        "track" TEXT,
+        "stage" TEXT,
+        "targetYear" INTEGER,
+        "currentScore" TEXT,
+        "helpTopics" TEXT[] NOT NULL DEFAULT '{}',
+        "freeText" TEXT,
+        "aiTags" TEXT[] NOT NULL DEFAULT '{}',
+        "languages" TEXT[] NOT NULL DEFAULT '{}',
+        "budgetMax" INTEGER,
+        "currentStep" INTEGER NOT NULL DEFAULT 0,
+        "completedAt" TIMESTAMP(3),
+        "skippedAt" TIMESTAMP(3),
+        "createdAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        "updatedAt" TIMESTAMP(3) NOT NULL DEFAULT CURRENT_TIMESTAMP,
+        CONSTRAINT "MenteeProfile_pkey" PRIMARY KEY ("id"),
+        CONSTRAINT "MenteeProfile_userId_fkey" FOREIGN KEY ("userId") REFERENCES "User"("id") ON DELETE CASCADE ON UPDATE CASCADE
+      );
+    `);
+    await prisma.$executeRawUnsafe(`
+      CREATE UNIQUE INDEX IF NOT EXISTS "MenteeProfile_userId_key" ON "MenteeProfile"("userId");
+    `);
+    await prisma.$executeRawUnsafe(`
+      CREATE INDEX IF NOT EXISTS "MenteeProfile_track_idx" ON "MenteeProfile"("track");
+    `);
+    console.log('[DB] MenteeProfile table schema verification complete ✓');
+
     console.log('[DB] Verification finished.');
   } catch (err) {
     console.error('[DB] Schema dynamic migration failed:', err.message);
