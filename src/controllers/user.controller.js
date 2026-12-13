@@ -98,8 +98,12 @@ async function getProfile(req, res) {
       uniName ? resolveOrganization(uniName, 'UNIVERSITY') : null,
     ]);
 
+    const { getFlag } = require('../services/menteeOnboarding.service');
+    const menteeOnboarding = await getFlag(user);
+
     const enrichedUser = {
       ...user,
+      menteeOnboarding,
       onboardingRole: user?.onboardingRole || null,
       username: user?.username || null,
       currentRole: user?.currentRole || user?.jobTitle || mentor?.currentRole || null,
