@@ -82,10 +82,23 @@ async function verifySession(token) {
   }
 
   // ── 1.5. Custom JWT Verification (for app-issued JWT access tokens) ────────
+  let decoded = null;
   try {
     const jwt = require('jsonwebtoken');
     const config = require('../config/env');
-    const decoded = jwt.verify(token, config.jwtSecret);
+    decoded = jwt.verify(token, config.jwtSecret);
+  } catch (err) {
+    if (err.name === 'TokenExpiredError') {
+      throw new Error('jwt expired');
+    }
+    // Token is not a custom app JWT, proceed to Supabase verification...
+  }
+  // The 2FA tempToken is signed with the same secret. It must only be usable
+  // at /2fa/verify and the passkey endpoints, never as a session.
+  if (decoded?.is2FAPending) {
+    throw new Error('Two-factor verification required');
+  }
+  try {
     if (decoded && (decoded.userId || decoded.id)) {
       const targetId = decoded.userId || decoded.id;
       const prisma = require('../config/prisma');
@@ -95,11 +108,8 @@ async function verifySession(token) {
         return localUser;
       }
     }
-  } catch (err) {
-    if (err.name === 'TokenExpiredError') {
-      throw new Error('jwt expired');
-    }
-    // Token is not a custom app JWT, proceed to Supabase verification...
+  } catch {
+    // Lookup failed; fall through to Supabase verification as before.
   }
 
   // ── 2. Cache hit — skip Supabase network call entirely ────────────────────
