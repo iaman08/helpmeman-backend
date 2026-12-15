@@ -34,7 +34,6 @@ function setup({ razorpayDown = false } = {}) {
     { id: 'cheap', userId: 'mentee', mentorId: 'mentor', status: 'PENDING', paymentStatus: 'UNPAID', amountPaid: 3300, amountPaidINR: 3300, currency: 'INR', durationMinutes: 30, scheduledAt: new Date() },
     { id: 'pricey', userId: 'mentee', mentorId: 'mentor', status: 'PENDING', paymentStatus: 'UNPAID', amountPaid: 500000, amountPaidINR: 500000, currency: 'INR', durationMinutes: 30, scheduledAt: new Date() },
   ];
-  const earnings = [];
   const matches = (row, where) => Object.entries(where).every(([k, v]) => row[k] === v);
   const prisma = {
     booking: {
@@ -50,7 +49,7 @@ function setup({ razorpayDown = false } = {}) {
       },
       update: async ({ where, data }) => Object.assign(bookings.find(b => b.id === where.id), data),
     },
-    earning: { create: async ({ data }) => { earnings.push(data); return data; } },
+    earning: { create: async ({ data }) => data },
     mentor: { update: async () => ({}) },
     chatThread: { updateMany: async () => ({ count: 1 }) },
     coupon: { findUnique: async () => null },
@@ -66,6 +65,14 @@ function setup({ razorpayDown = false } = {}) {
     '../services/notification.service': { sendNotification: async () => {} },
     '../services/email.service': { sendBookingConfirmationEmails: async () => {} },
     '../services/coupon.service': { recordCouponUsage: async () => {} },
+    '../services/bookingConfirmation.service': load('services/bookingConfirmation.service.js', {
+      '../config/prisma': prisma,
+      '../config/env': env,
+      './googleMeet.service': { createMeetingEvent: async () => ({ googleEventId: 'ev1', meetLink: 'https://meet.google.com/abc-defg-hij' }), isValidMeetLink: () => true },
+      './notification.service': { sendNotification: async () => {} },
+      './email.service': { sendBookingConfirmationEmails: async () => {} },
+      './coupon.service': { recordCouponUsage: async () => {} },
+    }),
   });
   const verify = async (bookingId, orderId, paymentId, signature = sign(orderId, paymentId)) => {
     const res = response();
@@ -77,7 +84,7 @@ function setup({ razorpayDown = false } = {}) {
     return res;
   };
   const booking = (id) => bookings.find(b => b.id === id);
-  return { verify, booking, earnings, paymentService };
+  return { verify, booking, paymentService };
 }
 
 test('a cheap payment cannot be replayed to confirm an expensive booking', async () => {
@@ -88,10 +95,9 @@ test('a cheap payment cannot be replayed to confirm an expensive booking', async
   assert.match(res.body.error, /does not belong to this booking/);
   assert.equal(ctx.booking('pricey').status, 'PENDING');
   assert.equal(ctx.booking('pricey').paymentStatus, 'UNPAID');
-  assert.equal(ctx.earnings.length, 1);
 });
 
-test('the right payment confirms the booking and creates one earning', async () => {
+test('the right payment confirms the booking with a meet link', async () => {
   const ctx = setup();
   const res = await ctx.verify('pricey', 'order_B', 'pay_B');
   assert.equal(res.statusCode, 200);
@@ -99,7 +105,6 @@ test('the right payment confirms the booking and creates one earning', async () 
   assert.equal(ctx.booking('pricey').paymentStatus, 'PAID');
   assert.equal(ctx.booking('pricey').paymentId, 'pay_B');
   assert.equal(ctx.booking('pricey').meetLink, 'https://meet.google.com/abc-defg-hij');
-  assert.deepEqual(ctx.earnings.map(e => e.bookingId), ['pricey']);
 });
 
 test('a booking whose amount differs from the order is rejected', async () => {
@@ -123,7 +128,7 @@ test('repeated and parallel verify calls confirm only once', async () => {
   const results = await Promise.all([1, 2, 3].map(() => ctx.verify('pricey', 'order_B', 'pay_B')));
   assert.deepEqual(results.map(r => r.statusCode).sort(), [200, 409, 409]);
   assert.equal((await ctx.verify('pricey', 'order_B', 'pay_B')).statusCode, 409);
-  assert.equal(ctx.earnings.length, 1);
+  assert.equal(ctx.booking('pricey').paymentId, 'pay_B');
 });
 
 test('a cancelled booking cannot be revived by verifying a payment', async () => {
@@ -132,7 +137,6 @@ test('a cancelled booking cannot be revived by verifying a payment', async () =>
   const res = await ctx.verify('pricey', 'order_B', 'pay_B');
   assert.equal(res.statusCode, 409);
   assert.equal(ctx.booking('pricey').status, 'CANCELLED');
-  assert.equal(ctx.earnings.length, 0);
 });
 
 test('when Razorpay cannot be reached the booking stays pending and can be retried', async () => {

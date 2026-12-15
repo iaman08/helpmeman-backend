@@ -17,6 +17,7 @@ const { sendBookingConfirmationEmails } = require('../services/email.service');
 const config = require('../config/env');
 const exchangeRateService = require('../services/exchangeRate.service');
 const { validateCoupon, recordCouponUsage } = require('../services/coupon.service');
+const { claimPaidBooking, finishBookingConfirmation } = require('../services/bookingConfirmation.service');
 
 // ── CREATE BOOKING ─────────────────────────────────────────────────────────────
 async function createBooking(req, res) {
@@ -285,112 +286,14 @@ async function verifyPayment(req, res) {
       return res.status(400).json({ error: mismatch });
     }
 
-    // Step 2c: Claim the booking atomically. Only one verify call can move it
-    // from PENDING/UNPAID, so retries or parallel calls cannot create a second
-    // Earning, count the session twice, or revive a cancelled booking.
-    const claimed = await prisma.booking.updateMany({
-      where: { id: booking.id, status: 'PENDING', paymentStatus: 'UNPAID' },
-      data: { status: 'CONFIRMED', paymentStatus: 'PAID', paymentId: razorpay_payment_id },
-    });
-    if (claimed.count === 0) {
+    // Step 2c: Claim atomically — the webhook may be doing the same thing at the
+    // same moment. Only the request that wins claims it and finishes it.
+    const claimed = await claimPaidBooking({ bookingId: booking.id, paymentId: razorpay_payment_id });
+    if (!claimed.confirmed) {
       return res.status(409).json({ error: 'Payment already verified for this booking.' });
     }
 
-    // Step 3: Fetch full booking data including mentor (with OAuth fields) + user
-    const fullBooking = await prisma.booking.findUnique({
-      where: { id: booking.id },
-      include: {
-        user: true,
-        mentor: {
-          include: {
-            user: { select: { id: true, name: true, email: true } },
-          },
-        },
-      },
-    });
-
-    // Step 4: Create Google Calendar event + Meet link (mentor is host)
-    const { googleEventId, meetLink } = await createMeetingEvent({
-      booking: fullBooking,
-      mentor: fullBooking.mentor,
-      user: fullBooking.user,
-      timezone: fullBooking.mentor.googleCalendarTimezone,
-    });
-    const mentorCustom = fullBooking.mentor?.customMeetLink || fullBooking.mentor?.googleCalendarId || null;
-    const finalMeetLink = (meetLink && isValidMeetLink(meetLink))
-      ? meetLink
-      : (mentorCustom && isValidMeetLink(mentorCustom) ? mentorCustom : null);
-
-    // Step 5: Store the meeting details on the confirmed booking
-    const confirmed = await prisma.booking.update({
-      where: { id: booking.id },
-      data: {
-        googleEventId,
-        meetLink: finalMeetLink,
-      },
-    });
-
-    // Step 6: Create mentor earning (platform fee deducted)
-    const originalAmountInr = booking.amountPaidINR || booking.amountPaid;
-    await prisma.earning.create({
-      data: {
-        mentorId: booking.mentorId,
-        bookingId: booking.id,
-        amount: Math.floor(originalAmountInr * (1 - config.platformFeePercent / 100)),
-      },
-    });
-
-    // Step 7: Increment mentor session count
-    await prisma.mentor.update({
-      where: { id: booking.mentorId },
-      data: { totalSessions: { increment: 1 } },
-    });
-
-    // Step 8: Link chat thread to this booking
-    await prisma.chatThread.updateMany({
-      where: { userId: booking.userId, mentorId: booking.mentorId },
-      data: { bookingId: booking.id, status: 'BOOKED' },
-    });
-
-    // Step 8b: If coupon was used on a paid booking, record coupon usage
-    if (booking.couponCode) {
-      const coupon = await prisma.coupon.findUnique({ where: { code: booking.couponCode } });
-      if (coupon) {
-        await recordCouponUsage({
-          couponId: coupon.id,
-          userId: booking.userId,
-          bookingId: booking.id,
-        });
-      }
-    }
-
-    // Step 9: Send confirmation emails to both mentor and mentee (non-blocking)
-    sendBookingConfirmationEmails({
-      booking: confirmed,
-      mentor: fullBooking.mentor,
-      user: fullBooking.user,
-      meetLink: finalMeetLink,
-    }).catch((err) => console.error('[booking] Email send error:', err.message));
-
-    // Step 10: In-app notifications for both users (asynchronous, non-blocking, sendEmail: false)
-    Promise.all([
-      sendNotification({
-        userId: booking.userId,
-        type: 'BOOKING_CONFIRMED',
-        title: 'Session confirmed! 🎉',
-        body: `Your session with ${fullBooking.mentor.displayName} is confirmed. Your Google Meet link is ready.`,
-        metadata: { bookingId: booking.id, meetLink: finalMeetLink },
-        sendEmail: false,
-      }),
-      sendNotification({
-        mentorId: booking.mentorId,
-        type: 'NEW_BOOKING',
-        title: 'New session booked! 📅',
-        body: `${fullBooking.user.name} booked a ${booking.durationMinutes}-minute session with you. Meet link: ${finalMeetLink}`,
-        metadata: { bookingId: booking.id, userId: booking.userId, meetLink: finalMeetLink },
-        sendEmail: false,
-      }),
-    ]).catch((err) => console.error('[booking] In-app notification error:', err.message));
+    const { confirmed, meetLink: finalMeetLink } = await finishBookingConfirmation(claimed.booking);
 
     res.json({
       booking: confirmed,
