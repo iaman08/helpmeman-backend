@@ -13,6 +13,15 @@ const captchaService = require('../services/captcha.service');
 const crypto = require('crypto');
 const https = require('https');
 
+// Mentee onboarding status for auth responses. Must never block sign-in.
+async function getMenteeOnboardingFlag(user) {
+  try {
+    return await require('../services/menteeOnboarding.service').getFlag(user);
+  } catch {
+    return null;
+  }
+}
+
 // Password complexity: min 8 chars, at least 1 uppercase, 1 lowercase, 1 digit
 function isPasswordStrong(password) {
   if (!password || password.length < 8) return false;
@@ -200,6 +209,7 @@ async function verifySignupOTP(req, res) {
         username: user.username || null,
         currentRole: user.currentRole || null,
         currency: user.currency || null,
+        menteeOnboarding: await getMenteeOnboardingFlag(user),
       },
       mentor: mentorResponse,
       accessToken: sessionData.session.access_token,
@@ -584,6 +594,7 @@ async function login(req, res) {
         currentRole: user.currentRole || null,
         currency: user.currency || null,
         twoFactorEnabled: user.twoFactorEnabled || false,
+        menteeOnboarding: await getMenteeOnboardingFlag(user),
       },
       mentor: mentorData,
       requires2FASetup: (user.role === 'ADMIN' || user.role === 'SUPER_ADMIN') && !user.twoFactorEnabled,
@@ -861,6 +872,7 @@ async function googleLogin(req, res) {
         username: user.username || null,
         currentRole: user.currentRole || null,
         currency: user.currency || null,
+        menteeOnboarding: await getMenteeOnboardingFlag(user),
       },
       mentor: mentorResponse,
       accessToken,
