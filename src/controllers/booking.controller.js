@@ -10,7 +10,7 @@
  */
 
 const prisma = require('../config/prisma');
-const { createOrder, verifyPaymentSignature, initiateRefund } = require('../services/payment.service');
+const { createOrder, verifyPaymentSignature, checkPaymentForBooking, initiateRefund } = require('../services/payment.service');
 const { createMeetingEvent, updateMeetingEvent, cancelMeetingEvent, isValidMeetLink } = require('../services/googleMeet.service');
 const { sendNotification } = require('../services/notification.service');
 const { sendBookingConfirmationEmails } = require('../services/email.service');
@@ -261,6 +261,40 @@ async function verifyPayment(req, res) {
     if (booking.paymentStatus === 'PAID') {
       return res.status(409).json({ error: 'Payment already verified for this booking.' });
     }
+    if (booking.status !== 'PENDING') {
+      return res.status(409).json({
+        error: 'This booking is no longer awaiting payment. If you were charged, please contact support.',
+      });
+    }
+
+    // Step 2b: The signature alone does not tie the payment to this booking.
+    // Check with Razorpay that it paid THIS booking's order, for its exact amount.
+    let mismatch;
+    try {
+      mismatch = await checkPaymentForBooking({
+        booking,
+        orderId: razorpay_order_id,
+        paymentId: razorpay_payment_id,
+      });
+    } catch (err) {
+      console.error('[booking] Razorpay payment lookup failed:', err.message);
+      return res.status(502).json({ error: 'Could not confirm the payment with Razorpay. Please try again in a moment.' });
+    }
+    if (mismatch) {
+      console.warn(`[booking] verifyPayment rejected for booking ${booking.id}: ${mismatch}`);
+      return res.status(400).json({ error: mismatch });
+    }
+
+    // Step 2c: Claim the booking atomically. Only one verify call can move it
+    // from PENDING/UNPAID, so retries or parallel calls cannot create a second
+    // Earning, count the session twice, or revive a cancelled booking.
+    const claimed = await prisma.booking.updateMany({
+      where: { id: booking.id, status: 'PENDING', paymentStatus: 'UNPAID' },
+      data: { status: 'CONFIRMED', paymentStatus: 'PAID', paymentId: razorpay_payment_id },
+    });
+    if (claimed.count === 0) {
+      return res.status(409).json({ error: 'Payment already verified for this booking.' });
+    }
 
     // Step 3: Fetch full booking data including mentor (with OAuth fields) + user
     const fullBooking = await prisma.booking.findUnique({
@@ -287,13 +321,10 @@ async function verifyPayment(req, res) {
       ? meetLink
       : (mentorCustom && isValidMeetLink(mentorCustom) ? mentorCustom : null);
 
-    // Step 5: Confirm booking in DB
+    // Step 5: Store the meeting details on the confirmed booking
     const confirmed = await prisma.booking.update({
       where: { id: booking.id },
       data: {
-        status: 'CONFIRMED',
-        paymentStatus: 'PAID',
-        paymentId: razorpay_payment_id,
         googleEventId,
         meetLink: finalMeetLink,
       },
