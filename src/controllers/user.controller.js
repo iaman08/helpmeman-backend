@@ -351,7 +351,21 @@ async function getBookingDetail(req, res) {
   try {
     const booking = await prisma.booking.findFirst({
       where: { id: req.params.id, userId: req.user.id },
-      include: { mentor: { include: { user: { select: { email: true } } } }, review: true },
+      // Explicit select: a bare `include: { mentor }` returns every Mentor column,
+      // including the encrypted Google OAuth tokens and the private institution email.
+      include: {
+        mentor: {
+          select: {
+            id: true,
+            displayName: true,
+            avatar: true,
+            institutionName: true,
+            googleCalendarTimezone: true,
+          },
+        },
+        user: { select: { name: true, email: true, avatar: true } },
+        review: true,
+      },
     });
     if (!booking) return res.status(404).json({ error: 'Booking not found' });
     res.json({ booking });
