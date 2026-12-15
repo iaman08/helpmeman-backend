@@ -1,9 +1,13 @@
 const prisma = require('../config/prisma');
+const config = require('../config/env');
 
 /**
- * Default coupons seeded automatically on startup
+ * 100%-off coupons for testing the booking flow without paying. They used to be
+ * seeded (and re-activated) on every startup in every environment and were
+ * listed by the public GET /api/coupons/active, so anyone could book any
+ * mentor for free. They now exist only when ENABLE_TEST_COUPONS=true.
  */
-const DEFAULT_COUPONS = [
+const TEST_COUPONS = [
   {
     code: 'FREE100',
     discountType: 'PERCENTAGE',
@@ -11,8 +15,8 @@ const DEFAULT_COUPONS = [
     minOrderAmount: 0,
     maxDiscount: null,
     maxUses: null,
-    maxUsesPerUser: null, // Unlimited for easy testing
-    description: 'Special test coupon: 100% discount (zero amount booking)',
+    maxUsesPerUser: null,
+    description: 'Test coupon: 100% discount (zero amount booking)',
     isActive: true,
   },
   {
@@ -22,10 +26,17 @@ const DEFAULT_COUPONS = [
     minOrderAmount: 0,
     maxDiscount: null,
     maxUses: null,
-    maxUsesPerUser: null, // Unlimited for easy testing
-    description: 'Special test coupon: 100% discount (zero amount booking)',
+    maxUsesPerUser: null,
+    description: 'Test coupon: 100% discount (zero amount booking)',
     isActive: true,
   },
+];
+const TEST_COUPON_CODES = TEST_COUPONS.map((c) => c.code);
+
+/**
+ * Default coupons created on startup if missing
+ */
+const DEFAULT_COUPONS = [
   {
     code: 'WELCOME20',
     discountType: 'PERCENTAGE',
@@ -50,24 +61,35 @@ const DEFAULT_COUPONS = [
   },
 ];
 
+function testCouponsEnabled() {
+  return config.enableTestCoupons === true;
+}
+
 /**
- * Seed default coupons if they do not exist
+ * Create default coupons if they do not exist. Existing rows are left as they
+ * are, so a coupon an admin deactivated or edited stays that way after restart.
+ * Test coupons are created/activated only when enabled, and deactivated otherwise
+ * (this also switches off the copies earlier versions left in the database).
  */
 async function ensureDefaultCoupons() {
   try {
     for (const c of DEFAULT_COUPONS) {
-      await prisma.coupon.upsert({
-        where: { code: c.code },
-        update: {
-          isActive: c.isActive,
-          discountType: c.discountType,
-          discountValue: c.discountValue,
-          description: c.description,
-        },
-        create: c,
-      });
+      await prisma.coupon.upsert({ where: { code: c.code }, update: {}, create: c });
     }
-    console.log('[coupons] Default coupons initialized (including FREE100 & TESTFREE)');
+
+    if (testCouponsEnabled()) {
+      for (const c of TEST_COUPONS) {
+        await prisma.coupon.upsert({ where: { code: c.code }, update: { isActive: true }, create: c });
+      }
+      console.warn('[coupons] ENABLE_TEST_COUPONS=true: 100%-off coupons FREE100 & TESTFREE are ACTIVE. Never enable this in production.');
+    } else {
+      const { count } = await prisma.coupon.updateMany({
+        where: { code: { in: TEST_COUPON_CODES }, isActive: true },
+        data: { isActive: false },
+      });
+      if (count > 0) console.log(`[coupons] Deactivated ${count} test coupon(s) (ENABLE_TEST_COUPONS is not set).`);
+    }
+    console.log('[coupons] Default coupons initialized');
   } catch (err) {
     console.error('[coupons] Failed to ensure default coupons:', err.message);
   }
@@ -92,7 +114,9 @@ async function validateCoupon({ code, userId, amountInr }) {
     where: { code: normalizedCode },
   });
 
-  if (!coupon || !coupon.isActive) {
+  // Test coupons are refused outright unless enabled, even if a row was
+  // re-activated by hand in the database.
+  if (!coupon || !coupon.isActive || (TEST_COUPON_CODES.includes(coupon.code) && !testCouponsEnabled())) {
     return { valid: false, error: 'Invalid or inactive coupon code.' };
   }
 
