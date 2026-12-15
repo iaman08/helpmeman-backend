@@ -24,6 +24,22 @@ async function createOrder({ amount, currency = 'INR', receipt, notes = {} }) {
   return order;
 }
 
+/**
+ * Attach/merge notes on an existing order (e.g. the booking id, once it exists).
+ * Razorpay has no partial update, so send the current notes merged with ours.
+ * Returns null if the order cannot be read or updated.
+ */
+async function updateOrderNotes(orderId, notes) {
+  try {
+    const order = await razorpay.orders.fetch(orderId);
+    const updated = await razorpay.orders.edit(orderId, { notes: { ...(order.notes || {}), ...notes } });
+    return updated || null;
+  } catch (err) {
+    console.error(`[payment] Could not update order ${orderId} notes:`, err.message);
+    return null;
+  }
+}
+
 function verifyPaymentSignature({ orderId, paymentId, signature }) {
   const generatedSignature = crypto
     .createHmac('sha256', config.razorpay.keySecret)
@@ -109,6 +125,7 @@ async function initiateRefund(paymentId, amount) {
 module.exports = {
   razorpay,
   createOrder,
+  updateOrderNotes,
   verifyPaymentSignature,
   verifyWebhookSignature,
   checkPaymentForBooking,

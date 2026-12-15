@@ -10,7 +10,7 @@
  */
 
 const prisma = require('../config/prisma');
-const { createOrder, verifyPaymentSignature, checkPaymentForBooking, initiateRefund } = require('../services/payment.service');
+const { createOrder, updateOrderNotes, verifyPaymentSignature, checkPaymentForBooking, initiateRefund } = require('../services/payment.service');
 const { createMeetingEvent, updateMeetingEvent, cancelMeetingEvent, isValidMeetLink } = require('../services/googleMeet.service');
 const { sendNotification } = require('../services/notification.service');
 const { sendBookingConfirmationEmails } = require('../services/email.service');
@@ -18,6 +18,7 @@ const config = require('../config/env');
 const exchangeRateService = require('../services/exchangeRate.service');
 const { validateCoupon, recordCouponUsage } = require('../services/coupon.service');
 const { claimPaidBooking, finishBookingConfirmation } = require('../services/bookingConfirmation.service');
+const { resolveDuration, findOverlappingBooking } = require('../services/bookingAvailability.service');
 
 // ── CREATE BOOKING ─────────────────────────────────────────────────────────────
 async function createBooking(req, res) {
@@ -30,23 +31,24 @@ async function createBooking(req, res) {
     });
     if (!mentor) return res.status(404).json({ error: 'Mentor not found or unavailable' });
 
-    // Check for overlapping bookings (prevent double-booking)
+    // Session length is chosen by the client, so validate it before it reaches
+    // either the price or the overlap check.
+    let duration;
+    try {
+      duration = resolveDuration(durationMinutes, mentor);
+    } catch {
+      return res.status(400).json({ error: 'Session length must be between 5 and 240 minutes.' });
+    }
     const sessionStart = new Date(scheduledAt);
-    const sessionEnd = new Date(sessionStart.getTime() + durationMinutes * 60 * 1000);
+    if (Number.isNaN(sessionStart.getTime())) {
+      return res.status(400).json({ error: 'Invalid session time.' });
+    }
 
-    const overlap = await prisma.booking.findFirst({
-      where: {
-        mentorId,
-        status: { in: ['CONFIRMED', 'PENDING'] },
-        AND: [
-          { scheduledAt: { lt: sessionEnd } },
-          {
-            scheduledAt: {
-              gt: new Date(sessionStart.getTime() - durationMinutes * 60 * 1000),
-            },
-          },
-        ],
-      },
+    // Reject a second booking over a session that is already held or booked.
+    const overlap = await findOverlappingBooking({
+      mentorId,
+      start: sessionStart,
+      durationMinutes: duration,
     });
 
     if (overlap) {
@@ -56,7 +58,6 @@ async function createBooking(req, res) {
     }
 
     // Calculate base amount in INR paise (base currency)
-    const duration = Number(durationMinutes) || mentor.sessionDuration || 30;
     const sessionDuration = mentor.sessionDuration || 30;
     const baseAmountInr = Math.round(mentor.pricePerSession * (duration / sessionDuration));
 
@@ -209,6 +210,16 @@ async function createBooking(req, res) {
     // ── CASE 2: PAID BOOKING (with or without partial coupon discount) ─────────────
     const conversion = await exchangeRateService.convertInrToTarget(finalAmountInr, targetCurrency);
 
+    // Create the Razorpay order first: if that fails, no PENDING booking is left
+    // behind holding the slot until the expiry sweep finds it.
+    const draftId = Math.random().toString(36).slice(2, 10);
+    const order = await createOrder({
+      amount: conversion.amount,
+      currency: targetCurrency,
+      receipt: `draft_${draftId}`,
+      notes: { bookingId: draftId },
+    });
+
     const booking = await prisma.booking.create({
       data: {
         userId: req.user.id,
@@ -225,14 +236,16 @@ async function createBooking(req, res) {
       },
     });
 
-    const order = await createOrder({
-      amount: conversion.amount,
-      currency: targetCurrency,
-      receipt: `booking_${booking.id}`,
-      notes: { bookingId: booking.id },
-    });
+    // Tie the already-created order to the booking: the booking id is the only
+    // thing the webhook and verify-payment look up from the payment.
+    const linkedOrder = await updateOrderNotes(order.id, { bookingId: booking.id });
+    if (!linkedOrder) {
+      // Without the link the payment could never be matched to the booking.
+      await prisma.booking.delete({ where: { id: booking.id } });
+      throw new Error('Could not prepare the payment order');
+    }
 
-    res.json({ booking, order, razorpayKeyId: config.razorpay.keyId, isFree: false });
+    res.json({ booking, order: linkedOrder, razorpayKeyId: config.razorpay.keyId, isFree: false });
   } catch (e) {
     console.error('[booking] createBooking error:', e);
     res.status(500).json({ error: 'Booking failed. Please try again.' });
