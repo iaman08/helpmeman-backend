@@ -288,6 +288,10 @@ server.listen(PORT, async () => {
 
   // Initialize job queue (skipped in development to avoid Upstash limit-reached console floods)
   const { checkIntakeReminders } = require('./jobs/sessionReminder.job');
+  const { completeFinishedSessions } = require('./jobs/completeBookings.job');
+  // Sessions that have ended are marked COMPLETED (and the mentor is credited)
+  // on its own timer, independent of the other jobs.
+  setInterval(() => { completeFinishedSessions(); }, 5 * 60 * 1000);
   if (config.nodeEnv === 'production') {
     try { initReminderQueue(config.redis.url); } catch (e) { console.warn('Redis queue init skipped'); }
     try { initNotificationQueue(config.redis.url); } catch (e) { console.warn('Notification queue init skipped'); }
