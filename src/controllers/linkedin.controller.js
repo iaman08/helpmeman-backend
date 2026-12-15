@@ -71,6 +71,14 @@ async function handleOAuthCallback(req, res) {
     }
 
     // 5. Identify or provision the HelpMeMan User
+    const returnPath = ['/onboarding', '/become-a-mentor'].includes(verifiedState.returnPath) ? verifiedState.returnPath : '/onboarding';
+    const refuse = (errorCode, message) => {
+      const target = new URL(returnPath, frontendBase);
+      target.searchParams.set('linkedinError', errorCode);
+      target.searchParams.set('message', message);
+      return res.redirect(target.toString());
+    };
+
     let userId = verifiedState.userId;
     let targetUser = null;
 
@@ -78,16 +86,40 @@ async function handleOAuthCallback(req, res) {
       targetUser = await prisma.user.findUnique({ where: { id: userId } });
     }
 
-    // If unauthenticated or user wasn't found by state ID, look up by LinkedIn email
-    if (!targetUser && normalized.email) {
-      targetUser = await prisma.user.findUnique({ where: { email: normalized.email.toLowerCase() } });
+    // Signed-out flow: LinkedIn may only sign in the account it was previously
+    // linked to. Matching on email alone would hand any existing account
+    // (including admins) to whoever controls a LinkedIn profile with that email.
+    if (!targetUser) {
+      const connection = await prisma.linkedInConnection.findUnique({
+        where: { linkedinUserId: normalized.linkedinId },
+        include: { user: true },
+      });
+      if (connection?.user) {
+        const linked = connection.user;
+        if (linked.status === 'DELETED' || linked.status === 'DISABLED') {
+          return refuse('account_unavailable', 'This account is not available. Please contact support.');
+        }
+        // LinkedIn is a single factor; it must not bypass 2FA or sign in admins.
+        if (linked.twoFactorEnabled || linked.role === 'ADMIN' || linked.role === 'SUPER_ADMIN') {
+          return refuse('password_login_required', 'Please sign in with your email and password, then continue with LinkedIn.');
+        }
+        targetUser = linked;
+      } else {
+        if (!normalized.email) {
+          throw new Error('LinkedIn account did not provide an email address.');
+        }
+        if (!normalized.emailVerified) {
+          return refuse('email_unverified', 'Your LinkedIn email address is not verified. Verify it on LinkedIn or continue manually.');
+        }
+        const existing = await prisma.user.findUnique({ where: { email: normalized.email.toLowerCase() } });
+        if (existing) {
+          return refuse('account_exists', 'An account with this email already exists. Please sign in first, then connect LinkedIn.');
+        }
+      }
     }
 
     // If still no user, create a new User account for this mentor
     if (!targetUser) {
-      if (!normalized.email) {
-        throw new Error('LinkedIn account did not provide an email address.');
-      }
       targetUser = await prisma.user.create({
         data: {
           name: normalized.name || 'Mentor Candidate',
@@ -162,7 +194,6 @@ async function handleOAuthCallback(req, res) {
       secure: process.env.NODE_ENV === 'production',
     });
 
-    const returnPath = ['/onboarding', '/become-a-mentor'].includes(verifiedState.returnPath) ? verifiedState.returnPath : '/onboarding';
     const redirectUrl = new URL(returnPath, frontendBase);
     redirectUrl.searchParams.set('linkedin', 'success');
     redirectUrl.searchParams.set('token', accessToken);

@@ -223,6 +223,7 @@ function normalizeLinkedInProfile(rawUserInfo, extraProfileData = {}) {
     firstName,
     lastName,
     email,
+    emailVerified: rawUserInfo.email_verified === true || rawUserInfo.email_verified === 'true',
     headline,
     profileImage,
     about,
