@@ -16,7 +16,8 @@ router.post('/mentors/:id/approve', admin.approveMentorHandler);
 router.post('/mentors/:id/reject', admin.rejectMentorHandler);
 router.get('/mentors', admin.getAllMentors);
 router.delete('/mentors/:id', admin.deleteMentorHandler);
-router.post('/mentors/delete-all', admin.deleteAllMentorsHandler);
+// Irreversible bulk wipe (bookings, earnings, reviews): super admins only.
+router.post('/mentors/delete-all', roleGuard('SUPER_ADMIN'), admin.deleteAllMentorsHandler);
 router.put('/mentors/:id/toggle-active', admin.toggleMentorActive);
 router.post('/mentors/:id/toggle-active', admin.toggleMentorActive);
 router.patch('/mentors/:id/price', admin.updateMentorPrice);
