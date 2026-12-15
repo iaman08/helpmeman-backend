@@ -1,5 +1,35 @@
 const prisma = require('../config/prisma');
 const { sendNotification } = require('./notification.service');
+const { chatAttachmentPath } = require('./upload.service');
+
+const MAX_ATTACHMENTS = 5;
+
+function invalidAttachment() {
+  const err = new Error('INVALID_ATTACHMENT');
+  err.status = 400;
+  return err;
+}
+
+/**
+ * Attachments arrive as client JSON. Keep only files uploaded to our chat
+ * folder and rebuild each entry from known fields, so a message can neither
+ * point at (and later delete) arbitrary storage objects nor carry a phishing URL.
+ */
+function sanitizeAttachments(attachments) {
+  if (attachments == null) return undefined;
+  if (!Array.isArray(attachments) || attachments.length > MAX_ATTACHMENTS) throw invalidAttachment();
+  return attachments.map((att) => {
+    if (!att || typeof att !== 'object' || !chatAttachmentPath(att.url)) throw invalidAttachment();
+    const type = typeof att.type === 'string' ? att.type.slice(0, 100) : 'application/octet-stream';
+    return {
+      url: att.url,
+      name: typeof att.name === 'string' && att.name.trim() ? att.name.slice(0, 255) : 'Attachment',
+      type,
+      size: Number.isFinite(att.size) && att.size >= 0 ? att.size : 0,
+      isImage: type.startsWith('image/'),
+    };
+  });
+}
 
 function getMessageInclude() {
   return {
@@ -55,8 +85,9 @@ async function startOrGetThread(userId, mentorId) {
 }
 
 // ─── Send message ─────────────────────────────────────────────────────────────
-async function sendMessage(threadId, senderId, senderRole, body, isRecipientOnline = false, { attachments, replyToId } = {}) {
+async function sendMessage(threadId, senderId, senderRole, body, isRecipientOnline = false, { attachments: rawAttachments, replyToId } = {}) {
   if (body && body.length > 2000) throw new Error('BODY_TOO_LONG');
+  const attachments = sanitizeAttachments(rawAttachments);
   if (!body && (!attachments || attachments.length === 0)) throw new Error('EMPTY_MESSAGE');
 
   const thread = await prisma.chatThread.findUnique({ where: { id: threadId } });
@@ -178,9 +209,13 @@ async function deleteMessage(messageId, senderId) {
         : msg.attachments;
       if (Array.isArray(attachments)) {
         for (const att of attachments) {
-          if (att.url) {
-            await deleteFile(att.url);
-          }
+          // Only remove our own chat uploads, and only when no other message
+          // still shows the same file (a URL can be re-posted in the thread).
+          if (!chatAttachmentPath(att?.url)) continue;
+          const [{ count }] = await prisma.$queryRaw`
+            SELECT COUNT(*)::int AS count FROM "ChatMessage"
+            WHERE "id" <> ${msg.id} AND "attachments"::text LIKE ${'%' + JSON.stringify(att.url).slice(1, -1) + '%'}`;
+          if (count === 0) await deleteFile(att.url);
         }
       }
     } catch (err) {

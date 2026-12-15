@@ -1,5 +1,5 @@
 const multer = require('multer');
-const { uploadImage, uploadDocument } = require('../services/upload.service');
+const { uploadImage, uploadDocument, CHAT_ATTACHMENT_FOLDER } = require('../services/upload.service');
 const prisma = require('../config/prisma');
 
 // Store in memory for Supabase upload
@@ -55,8 +55,8 @@ async function uploadAttachment(req, res) {
     const isImage = IMAGE_TYPES.has(file.mimetype);
 
     const url = isImage
-      ? await uploadImage(file, 'chat-attachments')
-      : await uploadDocument(file, 'chat-attachments');
+      ? await uploadImage(file, CHAT_ATTACHMENT_FOLDER)
+      : await uploadDocument(file, CHAT_ATTACHMENT_FOLDER);
 
     res.json({
       attachment: {
