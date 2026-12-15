@@ -457,7 +457,7 @@ server.listen(PORT, async () => {
     console.warn('⚠️ Seeding demo profiles failed:', seedError.message);
   }
 
-  // Ensure default coupons (including special testing coupons FREE100 & TESTFREE)
+  // Ensure default coupons exist; FREE100/TESTFREE only when ENABLE_TEST_COUPONS=true
   ensureDefaultCoupons().catch((err) => console.error('Failed to seed default coupons:', err.message));
 
   // Print email delivery logs only in development for diagnostics

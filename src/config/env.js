@@ -49,6 +49,8 @@ module.exports = {
     adminEmails: process.env.ADMIN_EMAILS || '',
   },
   platformFeePercent: parseInt(process.env.PLATFORM_FEE_PERCENT, 10) || 20,
+  // 100%-off test coupons (FREE100, TESTFREE). Opt-in only; never set in production.
+  enableTestCoupons: process.env.ENABLE_TEST_COUPONS === 'true',
   groq: {
     apiKey: process.env.GROQ_API_KEY,
   },
