@@ -292,18 +292,21 @@ server.listen(PORT, async () => {
   // Sessions that have ended are marked COMPLETED (and the mentor is credited)
   // on its own timer, independent of the other jobs.
   setInterval(() => { completeFinishedSessions(); }, 5 * 60 * 1000);
+  const { releaseExpiredHolds } = require('./jobs/releaseExpiredBookings.job');
   if (config.nodeEnv === 'production') {
     try { initReminderQueue(config.redis.url); } catch (e) { console.warn('Redis queue init skipped'); }
     try { initNotificationQueue(config.redis.url); } catch (e) { console.warn('Notification queue init skipped'); }
     setInterval(() => {
       retryFailedEmails(20).catch((err) => console.warn('Email retry job failed:', err.message));
       checkIntakeReminders().catch((err) => console.warn('Intake reminder check failed:', err.message));
+      releaseExpiredHolds();
     }, 15 * 60 * 1000);
   } else {
     console.log('Skipping Redis reminder queue in development');
     // Run lightweight intake reminder check in development
     setInterval(() => {
       checkIntakeReminders().catch((err) => console.warn('Intake reminder check failed:', err.message));
+      releaseExpiredHolds();
     }, 15 * 60 * 1000);
   }
 

@@ -1,4 +1,5 @@
 const prisma = require('../config/prisma');
+const { activeBookingWhere } = require('../services/bookingAvailability.service');
 const { uploadImage, uploadDocument } = require('../services/upload.service');
 const { getMentorNotifications } = require('../services/notification.service');
 const { resolveOrganization } = require('../services/organization.service');
@@ -256,8 +257,10 @@ async function getMentorPublic(req, res) {
 async function getMentorAvailability(req, res) {
   try {
     const availabilities = await prisma.availability.findMany({ where: { mentorId: req.params.id, isActive: true }, orderBy: { dayOfWeek: 'asc' } });
+    // Same rule as booking creation: only confirmed sessions and unpaid ones
+    // still inside the checkout hold count as taken.
     const bookings = await prisma.booking.findMany({
-      where: { mentorId: req.params.id, status: { in: ['CONFIRMED', 'PENDING'] }, scheduledAt: { gte: new Date() } },
+      where: { ...activeBookingWhere(req.params.id), scheduledAt: { gte: new Date() } },
       select: { scheduledAt: true, durationMinutes: true },
     });
     res.json({ availabilities, bookedSlots: bookings });
