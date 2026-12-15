@@ -229,6 +229,7 @@ async function postMessage(req, res) {
     res.json(result);
   } catch (e) {
     if (e.status === 403) return res.status(403).json({ error: e.message, locked: true });
+    if (e.status === 400) return res.status(400).json({ error: e.message });
     console.error('[CHAT] postMessage error:', e);
     res.status(500).json({ error: 'Failed to send message' });
   }
