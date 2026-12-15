@@ -1,5 +1,4 @@
 const prisma = require('../config/prisma');
-const config = require('../config/env');
 const { createMeetingEvent, isValidMeetLink } = require('./googleMeet.service');
 const { sendNotification } = require('./notification.service');
 const { sendBookingConfirmationEmails } = require('./email.service');
@@ -36,7 +35,7 @@ async function claimPaidBooking({ bookingId, paymentId }) {
 }
 
 /**
- * Everything that happens once a booking is paid: Meet link, mentor earning,
+ * Everything that happens once a booking is paid: Meet link,
  * session count, chat thread, coupon usage, emails and notifications.
  * Must only be called by the request that won claimPaidBooking().
  */
@@ -70,17 +69,10 @@ async function finishBookingConfirmation(booking) {
     data: { googleEventId, meetLink: finalMeetLink },
   });
 
-  // Step 2: Create mentor earning (platform fee deducted)
-  const originalAmountInr = booking.amountPaidINR || booking.amountPaid;
-  await prisma.earning.create({
-    data: {
-      mentorId: booking.mentorId,
-      bookingId: booking.id,
-      amount: Math.floor(originalAmountInr * (1 - config.platformFeePercent / 100)),
-    },
-  });
-
-  // Step 3: Increment mentor session count
+  // Step 2: Increment mentor session count.
+  // The mentor's Earning is NOT created here any more: it is credited when the
+  // session is marked COMPLETED (bookingCompletion.service), so refunded or
+  // never-delivered sessions don't pay out.
   await prisma.mentor.update({
     where: { id: booking.mentorId },
     data: { totalSessions: { increment: 1 } },

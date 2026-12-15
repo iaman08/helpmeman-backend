@@ -49,7 +49,6 @@ function setup({ razorpayDown = false } = {}) {
       },
       update: async ({ where, data }) => Object.assign(bookings.find(b => b.id === where.id), data),
     },
-    earning: { create: async ({ data }) => data },
     mentor: { update: async () => ({}) },
     chatThread: { updateMany: async () => ({ count: 1 }) },
     coupon: { findUnique: async () => null },

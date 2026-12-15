@@ -79,7 +79,8 @@ test('payment.captured confirms a booking whose browser never reported it', asyn
   assert.equal(ctx.booking().paymentStatus, 'PAID');
   assert.equal(ctx.booking().paymentId, 'pay_1');
   assert.equal(ctx.booking().meetLink, 'https://meet.google.com/abc-defg-hij');
-  assert.equal(ctx.earnings.length, 1);
+  // Earning is credited at COMPLETION now, not at payment (see bookingCompletion.service).
+  assert.equal(ctx.earnings.length, 0);
   assert.ok(ctx.notifications.some(n => n.mentorId === 'mentor' && n.type === 'NEW_BOOKING'));
 });
 
@@ -131,5 +132,4 @@ test('if finishing fails the mentee is told the payment was received', async () 
   await ctx.webhook(ctx.captured());
   assert.equal(ctx.booking().paymentStatus, 'PAID');
   assert.ok(ctx.notifications.some(n => n.userId === 'mentee' && n.type === 'BOOKING_PAYMENT_ISSUE'));
-  assert.equal(ctx.earnings.length, 0);
 });
