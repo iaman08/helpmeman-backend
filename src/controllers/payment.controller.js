@@ -1,5 +1,6 @@
 const prisma = require('../config/prisma');
 const { verifyWebhookSignature, initiateRefund } = require('../services/payment.service');
+const { confirmFromPayment } = require('../services/bookingConfirmation.service');
 
 
 async function createPaymentOrder(req, res) {
@@ -25,7 +26,11 @@ async function handleWebhook(req, res) {
     const payment = req.body.payload?.payment?.entity;
 
     if (event === 'payment.captured') {
-      console.log('Payment captured:', payment?.id);
+      // Normally verify-payment has already confirmed the booking by now. If the
+      // browser closed or the network dropped after paying, this is what confirms
+      // it, so the mentee's money is not taken for a booking left PENDING.
+      const result = await confirmFromPayment(payment, req.body);
+      console.log(`[webhook] payment.captured ${payment?.id}: ${result.confirmed ? 'confirmed' : `skipped (${result.reason})`}`);
     } else if (event === 'refund.processed') {
       console.log('Refund processed:', payment?.id);
     }
