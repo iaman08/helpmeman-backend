@@ -6,8 +6,11 @@ const webauthnService = require('../services/webauthn.service');
 
 /**
  * Helper to resolve user from standard auth (req.user) or tempToken in header/body.
+ * A 2FA-pending tempToken only proves the password, so it is accepted only when
+ * allowPending is set (read-only listing during the 2FA prompt). Registering or
+ * deleting passkeys with it would let a password-only attacker add their own key.
  */
-async function resolveUser(req) {
+async function resolveUser(req, { allowPending = false } = {}) {
   if (req.user && req.user.id) {
     return prisma.user.findUnique({
       where: { id: req.user.id },
@@ -28,6 +31,7 @@ async function resolveUser(req) {
   if (token) {
     try {
       const decoded = jwt.verify(token, config.jwtSecret);
+      if (decoded?.is2FAPending && !allowPending) return null;
       const targetId = decoded?.userId || decoded?.id;
       if (targetId) {
         return prisma.user.findUnique({
@@ -248,7 +252,7 @@ async function verifyLogin(req, res) {
  */
 async function listCredentials(req, res) {
   try {
-    const user = await resolveUser(req);
+    const user = await resolveUser(req, { allowPending: true });
     if (!user || !user.id) {
       return res.status(401).json({ error: 'Unauthorized user session' });
     }
